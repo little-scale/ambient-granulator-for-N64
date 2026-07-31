@@ -1,0 +1,455 @@
+#include <libdragon.h>
+
+#include "effects.h"
+#include "granular_engine.h"
+#include "parameters.h"
+#include "sample_bank.h"
+#include "ui.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum {
+    DIR_UP = 1,
+    DIR_DOWN = 2,
+    DIR_LEFT = 4,
+    DIR_RIGHT = 8
+};
+
+typedef struct {
+    ParameterState parameters;
+    SampleBank bank;
+    LoadedSample sample;
+    GranularEngine engine;
+    EffectsState effects;
+    UiState ui;
+    surface_t ui_canvas;
+    int32_t *mix_buffer;
+    size_t mix_capacity;
+    volatile int trigger_requests;
+    volatile bool gate;
+    volatile bool reset_effects_request;
+    volatile int render_load_percent;
+    volatile int worst_render_load_percent;
+    volatile uint32_t audio_faults;
+    int repeated_direction;
+    int direction_frames;
+    char status[40];
+    int status_ttl;
+} Application;
+
+static Application application;
+
+static int clamp_int(int value, int minimum, int maximum)
+{
+    if (value < minimum)
+        return minimum;
+    if (value > maximum)
+        return maximum;
+    return value;
+}
+
+static void set_status(const char *message)
+{
+    snprintf(application.status, sizeof(application.status), "%s", message);
+    application.status_ttl = 180;
+}
+
+static GranularConfig granular_config_snapshot(void)
+{
+    const int *value = application.parameters.value;
+    GranularConfig config = {
+        .center_x = application.ui.playhead_x,
+        .range = value[PARAM_RANGE],
+        .pitch_semitones = value[PARAM_PITCH],
+        .fine_cents = value[PARAM_FINE],
+        .pitch_deviation = value[PARAM_PITCH_DEVIATION],
+        .fine_deviation_cents = value[PARAM_FINE_DEVIATION],
+        .clock_sync = value[PARAM_CLOCK] != 0,
+        .bpm = value[PARAM_BPM],
+        .division = value[PARAM_DIVISION],
+        .interval_ms = value[PARAM_INTERVAL],
+        .jitter_percent = value[PARAM_JITTER],
+        .grain_count = value[PARAM_GRAINS],
+        .length_ms = value[PARAM_LENGTH],
+        .attack_percent = value[PARAM_ATTACK],
+        .release_percent = value[PARAM_RELEASE],
+        .gain_db = value[PARAM_GAIN],
+        .volume_percent = value[PARAM_VOLUME],
+        .pan_percent = value[PARAM_PAN],
+        .pan_divergence = value[PARAM_PAN_DEVIATION],
+        .live_pitch = application.ui.live_pitch,
+        .live_pan = application.ui.live_pan,
+        .gate = application.gate,
+    };
+    return config;
+}
+
+static EffectsConfig effects_config_snapshot(void)
+{
+    const int *value = application.parameters.value;
+    EffectsConfig config = {
+        .wet_percent = value[PARAM_REVERB],
+        .feedback_tenths_percent = value[PARAM_REVERB_FEEDBACK],
+        .size_percent = value[PARAM_REVERB_SIZE],
+        .damping_percent = value[PARAM_REVERB_DAMP],
+        .freeze = value[PARAM_REVERB_FREEZE] != 0,
+        .highpass_hz = value[PARAM_HIGHPASS],
+        .lowpass_hz = value[PARAM_LOWPASS],
+    };
+    return config;
+}
+
+static void audio_fill(short *buffer, size_t frames)
+{
+    uint64_t started = get_ticks();
+    if (frames > application.mix_capacity) {
+        memset(buffer, 0, frames * 2U * sizeof(*buffer));
+        application.audio_faults++;
+        return;
+    }
+    if (application.reset_effects_request) {
+        effects_reset(&application.effects);
+        application.reset_effects_request = false;
+    }
+
+    GranularConfig granular = granular_config_snapshot();
+    if (application.trigger_requests > 0) {
+        application.trigger_requests--;
+        granular_engine_trigger(&application.engine, granular.center_x,
+                                granular.grain_count);
+    }
+    granular_engine_render(&application.engine, application.mix_buffer,
+                           frames, &granular);
+    EffectsConfig effects = effects_config_snapshot();
+    effects_process(&application.effects, application.mix_buffer,
+                    buffer, frames, &effects);
+    uint64_t elapsed = get_ticks() - started;
+    uint64_t deadline = (uint64_t)frames * (uint64_t)TICKS_PER_SECOND
+                      / application.engine.output_rate;
+    int load = deadline > 0 ? (int)(elapsed * 100U / deadline) : 999;
+    load = clamp_int(load, 0, 999);
+    application.render_load_percent = load;
+    if (load > application.worst_render_load_percent)
+        application.worst_render_load_percent = load;
+}
+
+static bool load_sample(int index)
+{
+    if (index < 0 || (uint32_t)index >= application.bank.sample_count)
+        return false;
+
+    audio_pause(true);
+    if (!sample_bank_load_into(&application.bank, (uint32_t)index,
+                               &application.sample)) {
+        audio_pause(false);
+        set_status("SAMPLE LOAD FAILED");
+        return false;
+    }
+    application.ui.sample_index = index;
+    application.ui.playhead_x = 160;
+    granular_engine_set_sample(&application.engine,
+                               application.sample.samples,
+                               application.sample.sample_count,
+                               application.sample.sample_rate);
+    audio_pause(false);
+    set_status("SAMPLE LOADED");
+    application.trigger_requests++;
+    return true;
+}
+
+static int digital_directions(joypad_inputs_t input)
+{
+    int result = 0;
+    if (input.btn.d_up)
+        result |= DIR_UP;
+    if (input.btn.d_down)
+        result |= DIR_DOWN;
+    if (input.btn.d_left)
+        result |= DIR_LEFT;
+    if (input.btn.d_right)
+        result |= DIR_RIGHT;
+    return result;
+}
+
+static int repeated_directions(joypad_inputs_t input)
+{
+    int current = digital_directions(input);
+    if (current == 0) {
+        application.repeated_direction = 0;
+        application.direction_frames = 0;
+        return 0;
+    }
+    if (current != application.repeated_direction) {
+        application.repeated_direction = current;
+        application.direction_frames = 0;
+        return current;
+    }
+    application.direction_frames++;
+    if (application.direction_frames == 15)
+        return current;
+    if (application.direction_frames > 15) {
+        int period = application.direction_frames >= 60 ? 1 : 3;
+        if ((application.direction_frames - 15) % period == 0)
+            return current;
+    }
+    return 0;
+}
+
+static void edit_selected(int directions)
+{
+    ParameterId id = application.ui.selected_parameter;
+    const ParameterDefinition *definition = &parameter_definitions[id];
+    if (directions & DIR_LEFT)
+        parameters_nudge(&application.parameters, id, -definition->step);
+    if (directions & DIR_RIGHT)
+        parameters_nudge(&application.parameters, id, definition->step);
+    if (directions & DIR_DOWN)
+        parameters_nudge(&application.parameters, id,
+                         -definition->coarse_step);
+    if (directions & DIR_UP)
+        parameters_nudge(&application.parameters, id,
+                         definition->coarse_step);
+    if (directions != 0)
+        application.ui.b_used = true;
+}
+
+static void navigate_parameters(int directions)
+{
+    int horizontal = (directions & DIR_RIGHT ? 1 : 0)
+                   - (directions & DIR_LEFT ? 1 : 0);
+    int vertical = (directions & DIR_DOWN ? 1 : 0)
+                 - (directions & DIR_UP ? 1 : 0);
+    application.ui.selected_parameter = parameters_move(
+        application.ui.selected_parameter, horizontal, vertical);
+}
+
+static void reset_instrument(void)
+{
+    parameters_reset(&application.parameters);
+    application.ui.playhead_x = 160;
+    application.ui.live_pan = 0;
+    application.ui.live_pitch = 0;
+    application.reset_effects_request = true;
+    set_status("FACTORY PRESET");
+    application.trigger_requests++;
+}
+
+static void handle_browser(joypad_buttons_t pressed, int directions)
+{
+    if (pressed.z) {
+        application.ui.view = application.ui.return_view;
+        return;
+    }
+    if ((directions & DIR_UP) && application.ui.browser_index > 0)
+        application.ui.browser_index--;
+    if ((directions & DIR_DOWN)
+            && (uint32_t)(application.ui.browser_index + 1)
+               < application.bank.sample_count)
+        application.ui.browser_index++;
+    if (directions & DIR_LEFT)
+        application.ui.browser_index = clamp_int(
+            application.ui.browser_index - 10, 0,
+            (int)application.bank.sample_count - 1);
+    if (directions & DIR_RIGHT)
+        application.ui.browser_index = clamp_int(
+            application.ui.browser_index + 10, 0,
+            (int)application.bank.sample_count - 1);
+    if (pressed.a || pressed.b) {
+        int selected = application.ui.browser_index;
+        if (load_sample(selected))
+            application.ui.view = application.ui.return_view;
+    }
+}
+
+static void handle_input(void)
+{
+    joypad_poll();
+    joypad_inputs_t input = joypad_get_inputs(JOYPAD_PORT_1);
+    joypad_buttons_t pressed = joypad_get_buttons_pressed(JOYPAD_PORT_1);
+    joypad_buttons_t released = joypad_get_buttons_released(JOYPAD_PORT_1);
+    int directions = repeated_directions(input);
+
+    if (application.ui.view == UI_VIEW_BROWSER) {
+        application.gate = false;
+        handle_browser(pressed, directions);
+        return;
+    }
+
+    if (pressed.start && input.btn.z) {
+        reset_instrument();
+    } else if (pressed.start) {
+        application.ui.view = application.ui.view == UI_VIEW_CONTROL
+            ? UI_VIEW_WAVEFORM : UI_VIEW_CONTROL;
+    }
+    if (pressed.z && !pressed.start) {
+        application.ui.return_view = application.ui.view;
+        application.ui.view = UI_VIEW_BROWSER;
+        application.ui.browser_index = application.ui.sample_index;
+        application.gate = false;
+        return;
+    }
+    if (pressed.l)
+        application.parameters.value[PARAM_REVERB_FREEZE] ^= 1;
+    if (pressed.r)
+        application.parameters.value[PARAM_CLOCK] ^= 1;
+
+    if (pressed.b)
+        application.ui.b_used = false;
+    if (input.btn.b && directions != 0) {
+        edit_selected(directions);
+    } else if (directions != 0) {
+        if (application.ui.view == UI_VIEW_CONTROL) {
+            navigate_parameters(directions);
+        } else {
+            if (directions & DIR_LEFT)
+                application.ui.playhead_x--;
+            if (directions & DIR_RIGHT)
+                application.ui.playhead_x++;
+            application.ui.playhead_x = clamp_int(
+                application.ui.playhead_x, 0, 319);
+        }
+    }
+    if (released.b && !application.ui.b_used)
+        application.trigger_requests++;
+
+    application.gate = input.btn.a;
+    int stick_x = input.stick_x;
+    int stick_y = input.stick_y;
+    if (stick_x > -12 && stick_x < 12)
+        stick_x = 0;
+    if (stick_y > -12 && stick_y < 12)
+        stick_y = 0;
+    application.ui.live_pan = clamp_int(stick_x * 100 / 85, -100, 100);
+    application.ui.live_pitch = clamp_int(stick_y * 12 / 85, -12, 12);
+
+    if (input.btn.c_left)
+        application.ui.playhead_x -= 2;
+    if (input.btn.c_right)
+        application.ui.playhead_x += 2;
+    application.ui.playhead_x = clamp_int(application.ui.playhead_x, 0, 319);
+    if (input.btn.c_down)
+        parameters_nudge(&application.parameters, PARAM_RANGE, -1);
+    if (input.btn.c_up)
+        parameters_nudge(&application.parameters, PARAM_RANGE, 1);
+}
+
+static bool initialize(void)
+{
+    memset(&application, 0, sizeof(application));
+    parameters_reset(&application.parameters);
+    ui_state_init(&application.ui);
+    debug_init_emulog();
+    dfs_init(DFS_DEFAULT_LOCATION);
+
+    if (!sample_bank_open(&application.bank, "rom://sample_bank.bin"))
+        return false;
+    application.sample.capacity = sample_bank_largest_sample_count(
+        &application.bank);
+    application.sample.samples = malloc(
+        (size_t)application.sample.capacity
+        * sizeof(*application.sample.samples));
+    if (application.sample.samples == NULL
+            || !sample_bank_load_into(&application.bank, 0,
+                                      &application.sample))
+        return false;
+
+    audio_init(32000, 4);
+    int sample_rate = audio_get_frequency();
+    int buffer_frames = audio_get_buffer_length();
+    if (sample_rate <= 0 || buffer_frames <= 0)
+        return false;
+    application.mix_capacity = (size_t)buffer_frames;
+    application.mix_buffer = malloc((size_t)buffer_frames * 2U
+                                    * sizeof(*application.mix_buffer));
+    if (application.mix_buffer == NULL)
+        return false;
+    granular_engine_init(&application.engine, (uint32_t)sample_rate);
+    granular_engine_set_sample(&application.engine,
+                               application.sample.samples,
+                               application.sample.sample_count,
+                               application.sample.sample_rate);
+    if (!effects_init(&application.effects, sample_rate))
+        return false;
+    granular_engine_trigger(&application.engine,
+                            application.ui.playhead_x, 4);
+    audio_set_buffer_callback(audio_fill);
+    /*
+     * Registering the pull callback does not enqueue the first AI DMA.
+     * Prime the queue once so subsequent buffer-complete interrupts keep
+     * invoking audio_fill().
+     */
+    audio_write_silence();
+
+    joypad_init();
+    display_init(RESOLUTION_320x240, DEPTH_32_BPP, 3,
+                 GAMMA_NONE, FILTERS_DISABLED);
+    rdpq_init();
+    application.ui_canvas = surface_alloc(FMT_RGBA32, 320, 240);
+    if (application.ui_canvas.buffer == NULL)
+        return false;
+    set_status("AMBIENT GRANULATOR N64");
+    return true;
+}
+
+int main(void)
+{
+    if (!initialize()) {
+        console_init();
+        printf("Ambient Granulator N64\n\nInitialization failed.\n");
+        printf("Bank: %s\n", application.bank.error);
+        while (1) {
+        }
+    }
+
+    while (1) {
+        handle_input();
+        int marker;
+        while (granular_engine_pop_marker(&application.engine, &marker))
+            ui_add_marker(&application.ui, marker);
+        ui_tick_markers(&application.ui);
+        if (application.status_ttl > 0)
+            application.status_ttl--;
+        else
+            application.status[0] = '\0';
+
+        UiSnapshot snapshot = {
+            .parameters = &application.parameters,
+            .sample = &application.sample,
+            .bank = &application.bank,
+            .ui = &application.ui,
+            .peak_left = application.effects.peak_left,
+            .peak_right = application.effects.peak_right,
+            .held_peak_left = application.effects.held_peak_left,
+            .held_peak_right = application.effects.held_peak_right,
+            .grains_launched = application.engine.grains_launched,
+            .active_voices = granular_engine_active_voices(
+                &application.engine),
+            .sample_rate = audio_get_frequency(),
+            .render_load_percent = application.render_load_percent,
+            .worst_render_load_percent =
+                application.worst_render_load_percent,
+            .audio_faults = application.audio_faults,
+            .controller_connected = joypad_is_connected(JOYPAD_PORT_1),
+            .status = application.status,
+        };
+        /*
+         * Keep CPU drawing completely separate from the VI framebuffers.
+         * Ares' accelerated N64 scanout can otherwise observe uncached CPU
+         * framebuffer writes while a frame is being assembled.  The RDP copy
+         * below is synchronized before the completed target is offered to VI.
+         */
+        ui_render(&application.ui_canvas, &snapshot);
+        surface_t *surface = display_get();
+        rdpq_attach(surface, NULL);
+        rdpq_set_mode_standard();
+        rdpq_mode_filter(FILTER_POINT);
+        rdpq_mode_combiner(RDPQ_COMBINER_TEX);
+        rdpq_tex_blit(&application.ui_canvas, 0, 0, NULL);
+        rdpq_detach_wait();
+        display_show(surface);
+    }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "n64-ambient-granulator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A native Nintendo 64 ambient granular instrument",
+  "scripts": {
+    "bank": "node tools/build-sample-bank.mjs",
+    "test": "scripts/test-host.sh",
+    "setup": "scripts/setup-toolchain.sh",
+    "build": "scripts/build.sh",
+    "run": "scripts/run-emulator.sh"
+  }
+}

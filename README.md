@@ -1,0 +1,135 @@
+# Ambient Granulator for Nintendo 64
+
+Ambient Granulator for N64 is a native granular performance instrument in the
+same family as Ambient Granulator for NDS, GBA, and GameCube. It keeps the
+family's monochrome tracker/waveform interface, sample-clock grain scheduler,
+stereo reverb and Freeze behaviour, post-reverb filters, `NDSGRN01` sample-bank
+compatibility, and B-modified editing grammar while rebuilding the hardware
+layer for the Nintendo 64.
+
+The first N64 implementation is deliberately designed for an unexpanded
+4 MiB console. It renders eight overlapping PCM16 grain voices at 32 kHz,
+feeds a four-line stereo feedback delay network, and keeps only the selected
+sample in RAM. The bank remains in the ROM filesystem. An Expansion Pak is not
+required.
+
+See [docs/AMBIENT_GRANULATOR_FAMILY.md](docs/AMBIENT_GRANULATOR_FAMILY.md) for
+the standalone family definition and [docs/N64_ARCHITECTURE.md](docs/N64_ARCHITECTURE.md)
+for N64-specific design decisions.
+
+## Controls
+
+| N64 control | Action |
+| --- | --- |
+| Hold A | Continuously produce complete grain bursts |
+| Tap B | Trigger one configured burst |
+| D-pad | Navigate the two-column parameter grid |
+| B + Left/Right | Fine parameter edit |
+| B + Down/Up | Coarse parameter edit |
+| L | Toggle reverb Freeze |
+| R | Toggle synchronized/free timing |
+| Analog stick X/Y | Live pan / pitch offset |
+| C-Left / C-Right | Move sample playhead |
+| C-Down / C-Up | Decrease / increase grain Range |
+| Start | Switch Control / Waveform view |
+| Z | Open or close the sample browser |
+| A or B in browser | Load selected sample |
+| Z + Start | Restore the factory preset |
+
+The edit grammar follows the NDS and GameCube versions: directions alone move
+the cursor, B plus a direction edits, and releasing B without an edit triggers
+a burst. On the Waveform view, D-pad left/right also moves the playhead when B
+is not held.
+
+## Build
+
+Docker Desktop is the only cross-toolchain prerequisite. The setup is
+project-local and pins both the stable libdragon source revision and compiler
+container digest in `tools/`:
+
+```sh
+scripts/setup-toolchain.sh
+scripts/build.sh
+```
+
+The playable output is `n64_ambient_granulator.z64`. The build creates an
+`NDSGRN01` bank from every WAV in `samples/`, sorted by filename. With no WAVs
+present, it generates a short synthetic `INIT DRONE`, so a clean checkout
+always boots into a playable instrument.
+
+The libdragon stable branch is used because its public API is backward
+compatible. On Apple Silicon, the current official container is run through
+Docker Desktop's x86-64 compatibility layer because its published `latest`
+manifest presently lacks an ARM64 runtime. Setup handles that automatically.
+
+## Samples
+
+Drop mono or stereo PCM WAV files in `samples/` and rebuild. The dependency-free
+bank builder accepts 8-, 16-, 24-, or 32-bit integer PCM, downmixes channels,
+resamples to 32 kHz, peak-normalises non-silent material to -0.3 dBFS, writes
+little-endian PCM16, and stores a CRC32 per sample.
+
+To keep the cartridge reliable on the base 4 MiB console, each source is
+limited to 24 seconds and the complete bank to 60 MiB.
+
+The bank format is the shared `NDSGRN01` version 1 format. The N64 reader also
+accepts the family's 16.384 kHz and 48 kHz PCM16 banks and resamples them at
+grain playback time. Only the selected sample is decoded into native-endian
+RAM.
+
+## Host verification
+
+```sh
+scripts/test-host.sh
+```
+
+The host suite checks parameter movement and clamping, timing and range
+semantics, pitch ratios, bank parsing and CRC rejection, grain output, stereo
+panning, reverb Freeze, and output-filter behaviour. It runs without the N64
+cross-toolchain.
+
+## Running
+
+For emulation, the project runner selects Ares Homebrew Mode, disables the
+Expansion Pak, and uses synchronous integer-scaled SD video presentation. The
+program assembles the UI in a private canvas and uses the N64 graphics processor
+to copy each completed frame into the display queue, avoiding partial-frame
+scanout in accelerated emulators:
+
+```sh
+scripts/run-emulator.sh
+```
+
+For hardware, copy the `.z64` ROM to a 64drive, EverDrive64, or SummerCart64.
+Initial releases should be described as emulator-verified until the checklist in
+[docs/HARDWARE_TEST.md](docs/HARDWARE_TEST.md) has been completed on a console.
+
+## Current scope
+
+Implemented:
+
+- eight-voice, sample-clock granular engine with synchronized and free timing;
+- per-grain position, semitone, cent, timing, and pan divergence;
+- independent gain and volume;
+- four-line stereo FDN reverb with sub-unity 99.9% feedback and true Freeze;
+- stereo post-reverb HPF/LPF and output peak metering;
+- live/current worst-case audio render load and buffer-fault diagnostics;
+- Control, Waveform, and sample-browser views in the family visual grammar;
+- synchronized private-canvas display presentation and full-height live grain
+  markers;
+- `NDSGRN01` bank generation, parsing, CRC validation, and endian conversion;
+- project-local Docker/libdragon toolchain and host regression suite.
+
+Not part of this first N64 port:
+
+- microphone capture or network/OSC control;
+- browser ROM patching;
+- Controller Pak preset storage;
+- physical-console qualification.
+
+## Licence
+
+The software is MIT licensed; see [LICENSE](LICENSE). The five bundled piano
+samples are author-generated and were supplied copyright-free for
+redistribution. Any future user-supplied samples retain their own licences.
+The generated `INIT DRONE` is procedural and may be redistributed with the ROM.

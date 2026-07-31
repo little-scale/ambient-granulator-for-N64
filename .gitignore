@@ -1,0 +1,10 @@
+build/
+libdragon/
+node_modules/
+.libdragon/
+.DS_Store
+*.z64
+*.elf
+*.map
+filesystem/sample_bank.bin
+
