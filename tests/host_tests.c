@@ -2,6 +2,7 @@
 #include "granular_engine.h"
 #include "parameters.h"
 #include "sample_bank.h"
+#include "startup.h"
 
 #include <assert.h>
 #include <math.h>
@@ -32,6 +33,59 @@ static void test_parameters(void)
     char text[16];
     parameters_format(&state, PARAM_REVERB_FEEDBACK, text, sizeof(text));
     assert(strcmp(text, "99.9%") == 0);
+}
+
+static void test_random_startup(void)
+{
+    bool sample_seen[5] = { false };
+    bool position_seen[320] = { false };
+    int distinct_positions = 0;
+    uint8_t block[STARTUP_STATE_BLOCK_SIZE];
+    uint32_t decoded_seed;
+    uint8_t decoded_sample;
+
+    assert(startup_mix_seed(0) != 0);
+    assert(startup_mix_seed(1) != startup_mix_seed(2));
+    assert(startup_advance_seed(1, 2)
+           != startup_advance_seed(startup_advance_seed(1, 2), 2));
+    assert(startup_sample_index(1234, 0) == 0);
+    assert(startup_playhead_x(1234, 0) == 0);
+    assert(startup_sample_index_avoiding(1234, 1, 0) == 0);
+
+    for (uint32_t seed = 0; seed < 1000; ++seed) {
+        uint32_t sample = startup_sample_index(seed, 5);
+        uint32_t position = startup_playhead_x(seed, 320);
+        assert(sample < 5);
+        assert(position < 320);
+        sample_seen[sample] = true;
+        if (!position_seen[position]) {
+            position_seen[position] = true;
+            distinct_positions++;
+        }
+    }
+    for (int index = 0; index < 5; ++index)
+        assert(sample_seen[index]);
+    assert(distinct_positions > 250);
+
+    for (int previous = 0; previous < 5; ++previous) {
+        bool alternative_seen[5] = { false };
+        for (uint32_t seed = 0; seed < 1000; ++seed) {
+            uint32_t sample = startup_sample_index_avoiding(
+                seed, 5, previous);
+            assert(sample < 5);
+            assert(sample != (uint32_t)previous);
+            alternative_seen[sample] = true;
+        }
+        for (int index = 0; index < 5; ++index)
+            assert(alternative_seen[index] == (index != previous));
+    }
+
+    startup_state_encode(block, UINT32_C(0x1234ABCD), 3);
+    assert(startup_state_decode(block, &decoded_seed, &decoded_sample));
+    assert(decoded_seed == UINT32_C(0x1234ABCD));
+    assert(decoded_sample == 3);
+    block[0] ^= 1;
+    assert(!startup_state_decode(block, &decoded_seed, &decoded_sample));
 }
 
 static void test_timing_and_position(void)
@@ -332,6 +386,7 @@ int main(int argc, char **argv)
 {
     assert(argc == 2);
     test_parameters();
+    test_random_startup();
     test_timing_and_position();
     test_granular_engine();
     test_gate_burst_spacing();

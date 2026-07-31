@@ -9,6 +9,7 @@ mkdir -p build/host-tests
 
 cc -std=c11 -O2 -Wall -Wextra -Werror -Iinclude \
   src/parameters.c \
+  src/startup.c \
   src/granular_engine.c \
   src/effects.c \
   src/sample_bank.c \
@@ -16,4 +17,3 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -Iinclude \
   -lm -o build/host-tests/host_tests
 
 build/host-tests/host_tests filesystem/sample_bank.bin
-

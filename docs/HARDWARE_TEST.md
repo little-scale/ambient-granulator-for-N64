@@ -6,6 +6,9 @@ SHA-256, Expansion Pak presence, and test duration.
 ## Boot and display
 
 - Boot the ROM from 64drive, EverDrive64, or SummerCart64.
+- Cold-boot at least five times and confirm the sample changes on every boot
+  when more than one bank entry is present; verify the flashcart has selected
+  4-kilobit EEPROM from the ROM's homebrew metadata.
 - Confirm Control view is legible inside the television safe area.
 - Switch between Control and Waveform repeatedly while audio continues.
 - Verify monochrome glyphs, selected-value inversion, waveform, dashed Range

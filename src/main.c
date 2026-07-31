@@ -4,6 +4,7 @@
 #include "granular_engine.h"
 #include "parameters.h"
 #include "sample_bank.h"
+#include "startup.h"
 #include "ui.h"
 
 #include <stdbool.h>
@@ -27,6 +28,7 @@ typedef struct {
     EffectsState effects;
     UiState ui;
     surface_t ui_canvas;
+    volatile bool ui_copy_busy;
     int32_t *mix_buffer;
     size_t mix_capacity;
     volatile int trigger_requests;
@@ -42,6 +44,59 @@ typedef struct {
 } Application;
 
 static Application application;
+
+static uint32_t boot_random_seed(void)
+{
+    /*
+     * The libdragon IPL3 leaves its boot-time entropy at SP DMEM + 4.
+     * Read it before initializing RSP/RDP services, then mix in the current
+     * CPU tick count so warm launches and emulator sessions also diverge.
+     */
+    volatile const uint32_t *boot_entropy =
+        (volatile const uint32_t *)(uintptr_t)UINT32_C(0xA4000004);
+    uint64_t ticks = get_ticks();
+    return startup_mix_seed(*boot_entropy
+                          ^ (uint32_t)ticks
+                          ^ (uint32_t)(ticks >> 32));
+}
+
+static bool persistent_startup_seed(uint32_t entropy, uint32_t *seed,
+                                    int *previous_sample)
+{
+    uint8_t block[STARTUP_STATE_BLOCK_SIZE];
+    uint32_t saved_seed;
+    uint8_t saved_sample;
+
+    *seed = entropy;
+    *previous_sample = -1;
+    if (eeprom_present() == EEPROM_NONE)
+        return false;
+
+    eeprom_read(0, block);
+    if (startup_state_decode(block, &saved_seed, &saved_sample)) {
+        *seed = startup_advance_seed(saved_seed, entropy);
+        *previous_sample = (int)saved_sample;
+    }
+    return true;
+}
+
+static void save_startup_state(uint32_t seed, uint32_t sample_index)
+{
+    uint8_t block[STARTUP_STATE_BLOCK_SIZE];
+    startup_state_encode(block, seed, (uint8_t)sample_index);
+    eeprom_write(0, block);
+}
+
+static void ui_copy_complete(void *opaque)
+{
+    /*
+     * This callback runs only after the RDP has finished reading ui_canvas.
+     * Offer the completed framebuffer to VI, then release the private canvas
+     * for the CPU to assemble the next frame.
+     */
+    display_show((surface_t *)opaque);
+    application.ui_copy_busy = false;
+}
 
 static int clamp_int(int value, int minimum, int maximum)
 {
@@ -342,18 +397,30 @@ static bool initialize(void)
     memset(&application, 0, sizeof(application));
     parameters_reset(&application.parameters);
     ui_state_init(&application.ui);
+    uint32_t startup_seed = boot_random_seed();
     debug_init_emulog();
     dfs_init(DFS_DEFAULT_LOCATION);
+    joypad_init();
+    int previous_sample;
+    bool startup_save_available = persistent_startup_seed(
+        startup_seed, &startup_seed, &previous_sample);
 
     if (!sample_bank_open(&application.bank, "rom://sample_bank.bin"))
         return false;
+    uint32_t startup_sample = startup_sample_index_avoiding(
+        startup_seed, application.bank.sample_count, previous_sample);
+    if (startup_save_available)
+        save_startup_state(startup_seed, startup_sample);
+    application.ui.sample_index = (int)startup_sample;
+    application.ui.browser_index = (int)startup_sample;
+    application.ui.playhead_x = (int)startup_playhead_x(startup_seed, 320);
     application.sample.capacity = sample_bank_largest_sample_count(
         &application.bank);
     application.sample.samples = malloc(
         (size_t)application.sample.capacity
         * sizeof(*application.sample.samples));
     if (application.sample.samples == NULL
-            || !sample_bank_load_into(&application.bank, 0,
+            || !sample_bank_load_into(&application.bank, startup_sample,
                                       &application.sample))
         return false;
 
@@ -368,6 +435,9 @@ static bool initialize(void)
     if (application.mix_buffer == NULL)
         return false;
     granular_engine_init(&application.engine, (uint32_t)sample_rate);
+    granular_engine_seed(
+        &application.engine,
+        startup_mix_seed(startup_seed ^ UINT32_C(0x47524149)));
     granular_engine_set_sample(&application.engine,
                                application.sample.samples,
                                application.sample.sample_count,
@@ -384,7 +454,6 @@ static bool initialize(void)
      */
     audio_write_silence();
 
-    joypad_init();
     display_init(RESOLUTION_320x240, DEPTH_32_BPP, 3,
                  GAMMA_NONE, FILTERS_DISABLED);
     rdpq_init();
@@ -439,17 +508,20 @@ int main(void)
         /*
          * Keep CPU drawing completely separate from the VI framebuffers.
          * Ares' accelerated N64 scanout can otherwise observe uncached CPU
-         * framebuffer writes while a frame is being assembled.  The RDP copy
-         * below is synchronized before the completed target is offered to VI.
+         * framebuffer writes while a frame is being assembled.  Do not touch
+         * the private canvas until the preceding asynchronous RDP copy has
+         * completed; the completion callback then offers its target to VI.
          */
+        while (application.ui_copy_busy) {
+        }
         ui_render(&application.ui_canvas, &snapshot);
         surface_t *surface = display_get();
+        application.ui_copy_busy = true;
         rdpq_attach(surface, NULL);
         rdpq_set_mode_standard();
         rdpq_mode_filter(FILTER_POINT);
         rdpq_mode_combiner(RDPQ_COMBINER_TEX);
         rdpq_tex_blit(&application.ui_canvas, 0, 0, NULL);
-        rdpq_detach_wait();
-        display_show(surface);
+        rdpq_detach_cb(ui_copy_complete, surface);
     }
 }

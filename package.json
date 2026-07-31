@@ -1,6 +1,6 @@
 {
   "name": "n64-ambient-granulator",
-  "version": "0.1.0",
+  "version": "0.11.0",
   "private": true,
   "description": "A native Nintendo 64 ambient granular instrument",
   "scripts": {

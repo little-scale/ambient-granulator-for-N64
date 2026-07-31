@@ -1,27 +1,34 @@
-# Ambient Granulator for Nintendo 64 v0.1
+# Ambient Granulator for Nintendo 64 v0.11
 
-Version 0.1 is the first public Nintendo 64 release of Ambient Granulator. It
-brings the family’s monochrome tracker/waveform interface and performance
-grammar to a standard base-memory N64 while rebuilding the synthesis, effects,
-storage, controller, and display layers for libdragon.
+Version 0.11 turns power-on into a new performance gesture. On every boot the
+instrument chooses one of the five embedded piano samples, places the playhead
+at a randomized grain position, seeds the opening grain offsets, and begins its
+initial burst there.
 
-The instrument provides eight overlapping PCM16 grain voices, sample-accurate
-free and tempo-synchronised scheduling, position/pitch/timing/pan divergence,
-stereo feedback-delay-network reverb with true Freeze, post-reverb high-pass
-and low-pass filters, meters, and audio deadline diagnostics. Control,
-Waveform, and sample-browser pages remain active while audio runs.
+The startup state advances in one eight-byte block of the cartridge’s
+4-kilobit EEPROM. This produces new choices across deterministic emulator
+sessions and prevents the immediately previous sample from being selected
+again whenever the bank contains alternatives. The ROM advertises its EEPROM
+save type through the N64 homebrew header; if EEPROM is unavailable, startup
+falls back safely to boot-time entropy.
 
-The release ROM contains five original piano recordings created by Sebastian
-Tomczak and dedicated to the public domain under CC0 1.0 Universal. The source
-build converts them reproducibly to a streamed 32 kHz `NDSGRN01` bank and runs
-without an Expansion Pak.
+Display presentation now uses an asynchronous Reality Display Processor
+completion callback. The CPU continues to assemble each interface frame in a
+private canvas, preserving the stable full-frame presentation introduced in
+v0.1, without imposing the per-frame timed RSP wait that could trigger a
+`rspq_syncpoint_wait` watchdog crash during sustained emulation.
 
-Controls, navigation, grain generation, stereo audio, sample loading, waveform
-visuals, full-height live grain markers, and stable synchronized frame
-presentation have been confirmed in Ares v148. The host DSP and sample-bank
-regression suite passes, including sanitizer checks performed during
-development.
+Controls, navigation, grain generation, stereo audio, all five sample loads,
+waveform visuals, full-height live grain markers, sustained display
+presentation, EEPROM persistence, and no-repeat randomized startup have been
+confirmed in Ares v148. The host DSP, sample-bank, startup-state, selection
+bounds, and no-repeat regressions pass.
 
-This release is **emulator-verified**. Physical-console boot, flashcart
+The five original piano recordings were created by Sebastian Tomczak and are
+dedicated to the public domain under CC0 1.0 Universal. The application source
+remains MIT licensed and the ROM still runs on a base 4 MiB N64 without an
+Expansion Pak.
+
+This release is **emulator-verified**. Physical-console boot, flashcart/EEPROM
 compatibility, analogue output, and sustained load remain gated by
-`docs/HARDWARE_TEST.md`; v0.1 is not described as hardware-qualified.
+`docs/HARDWARE_TEST.md`; v0.11 is not described as hardware-qualified.

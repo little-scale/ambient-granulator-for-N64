@@ -1,6 +1,6 @@
 # Ambient Granulator for Nintendo 64
 
-**Current release: v0.1 — emulator-verified; physical-console acceptance
+**Current release: v0.11 — emulator-verified; physical-console acceptance
 pending.**
 
 Ambient Granulator for N64 is a native granular performance instrument in the
@@ -28,8 +28,15 @@ for N64-specific design decisions.
 3. Hold A for continuous complete grain bursts, tap B for one burst, and press
    Start to switch between the Control and Waveform views.
 
-The v0.1 controls, visuals, sample loading, and stereo audio are confirmed in
-Ares v148. Physical-console qualification remains pending.
+Each boot chooses a sample and grain playhead position from the embedded bank,
+then starts the opening burst there. The same startup seed also varies the
+grain engine's initial position offsets. One eight-byte block in the
+cartridge's 4-kilobit EEPROM advances the seed between boots and remembers the
+last sample, preventing an immediate repeat when the bank contains alternatives.
+
+The v0.11 controls, visuals, randomized startup, EEPROM state, sample loading,
+stereo audio, and sustained display presentation are confirmed in Ares v148.
+Physical-console qualification remains pending.
 
 ## Controls
 

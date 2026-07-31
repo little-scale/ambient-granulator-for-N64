@@ -23,6 +23,7 @@ $(BUILD_DIR)/$(ROMNAME).dfs: $(wildcard filesystem/*)
 $(BUILD_DIR)/$(ROMNAME).elf: $(OBJS)
 
 $(ROMNAME).z64: N64_ROM_TITLE = "Ambient Granulator"
+$(ROMNAME).z64: N64_ROM_SAVETYPE = eeprom4k
 $(ROMNAME).z64: $(BUILD_DIR)/$(ROMNAME).dfs
 
 clean:

@@ -15,10 +15,12 @@ software has no universal loader-return contract.
 
 The UI is assembled by the CPU in a private 320x240 RGBA8888 canvas. Once the
 canvas is complete, the N64 Reality Display Processor copies it to one of three
-RGBA8888 Video Interface framebuffers. The copy is explicitly synchronized
-before the finished target enters libdragon's display queue. This prevents an
-accelerated emulator scanout—or physical VI—from observing CPU writes while a
-frame is still being assembled.
+RGBA8888 Video Interface framebuffers. An RDP completion callback offers the
+finished target to libdragon's display queue and releases the private canvas
+for the CPU. The CPU never overwrites that canvas while the copy is in flight.
+This prevents an accelerated emulator scanout—or physical VI—from observing
+CPU writes while a frame is still being assembled, without imposing a timed
+RSP wait on every frame.
 
 A 32-bit display surface permits `FILTERS_DISABLED` at 320-pixel width, avoiding
 VI resampling of the one-pixel monochrome font. Text drawing is clipped to the
@@ -26,10 +28,10 @@ VI resampling of the one-pixel monochrome font. Text drawing is clipped to the
 
 The Ares runner enables Homebrew Mode, selects the base 4 MiB console, disables
 interframe blending, uses an exact 2x integer output scale, and disables the
-threaded Metal presenter so blocking presentation remains synchronous even on
-variable-refresh Macs. Normal N64 VI processing and SD internal rendering
-remain enabled so Ares follows the cartridge's synchronized VI-origin swaps.
-These are test settings, not requirements imposed on real hardware.
+threaded Metal presenter for deterministic presentation on variable-refresh
+Macs. Normal N64 VI processing and SD internal rendering remain enabled so Ares
+follows the cartridge's VI-origin swaps. These are test settings, not
+requirements imposed on real hardware.
 
 ## Audio
 
@@ -39,6 +41,11 @@ These are test settings, not requirements imposed on real hardware.
 - Buffering: four libdragon buffers filled by its audio callback.
 - Startup: one explicit silent queue write primes the first AI DMA after the
   callback is registered; completion interrupts sustain the pull loop.
+- Random start: libdragon IPL3 boot entropy and the CPU tick counter select the
+  initial bank entry and playhead, and seed the opening grain offsets. One
+  eight-byte EEPROM block advances the seed across deterministic emulator
+  launches and records the previous bank entry so it is not immediately
+  repeated. If EEPROM is unavailable, startup falls back to boot entropy.
 - Synthesis: eight software grain voices with linear source interpolation and
   Q16.16 positions.
 - Reverb: four delay lines, Hadamard feedback mixing, stereo orthogonal

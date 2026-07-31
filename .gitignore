@@ -4,7 +4,7 @@ node_modules/
 .libdragon/
 .DS_Store
 *.z64
+*.eeprom
 *.elf
 *.map
 filesystem/sample_bank.bin
-
