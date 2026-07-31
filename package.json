@@ -1,11 +1,14 @@
 {
   "name": "n64-ambient-granulator",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "private": true,
   "description": "A native Nintendo 64 ambient granular instrument",
   "scripts": {
     "bank": "node tools/build-sample-bank.mjs",
-    "test": "scripts/test-host.sh",
+    "test": "scripts/test-host.sh && npm --prefix browser-patcher test",
+    "test:host": "scripts/test-host.sh",
+    "patcher:build": "npm --prefix browser-patcher run build",
+    "patcher:test": "npm --prefix browser-patcher test",
     "setup": "scripts/setup-toolchain.sh",
     "build": "scripts/build.sh",
     "run": "scripts/run-emulator.sh",

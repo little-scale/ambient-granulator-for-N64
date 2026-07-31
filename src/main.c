@@ -37,6 +37,11 @@ typedef struct {
     volatile int render_load_percent;
     volatile int worst_render_load_percent;
     volatile uint32_t audio_faults;
+    volatile bool startup_freeze_pending;
+    uint32_t startup_grain_target;
+    bool kiosk_mode;
+    uint32_t kiosk_seed;
+    uint64_t kiosk_deadline_ticks;
     int repeated_direction;
     int direction_frames;
     char status[40];
@@ -182,6 +187,16 @@ static void audio_fill(short *buffer, size_t frames)
     EffectsConfig effects = effects_config_snapshot();
     effects_process(&application.effects, application.mix_buffer,
                     buffer, frames, &effects);
+    if (application.startup_freeze_pending
+            && startup_texture_ready(
+                application.engine.grains_launched,
+                application.startup_grain_target,
+                application.engine.burst_remaining,
+                granular_engine_active_voices(&application.engine),
+                application.engine.gate_repeat_pending)) {
+        application.parameters.value[PARAM_REVERB_FREEZE] = 1;
+        application.startup_freeze_pending = false;
+    }
     uint64_t elapsed = get_ticks() - started;
     uint64_t deadline = (uint64_t)frames * (uint64_t)TICKS_PER_SECOND
                       / application.engine.output_rate;
@@ -197,6 +212,7 @@ static bool load_sample(int index)
     if (index < 0 || (uint32_t)index >= application.bank.sample_count)
         return false;
 
+    application.startup_freeze_pending = false;
     audio_pause(true);
     if (!sample_bank_load_into(&application.bank, (uint32_t)index,
                                &application.sample)) {
@@ -214,6 +230,82 @@ static bool load_sample(int index)
     set_status("SAMPLE LOADED");
     application.trigger_requests++;
     return true;
+}
+
+static void schedule_kiosk_deadline(uint64_t now, uint32_t seconds)
+{
+    application.kiosk_deadline_ticks = now
+        + (uint64_t)seconds * (uint64_t)TICKS_PER_SECOND;
+}
+
+static bool load_kiosk_texture(const KioskPlan *plan)
+{
+    int index = (int)plan->sample_index;
+    if (index < 0 || (uint32_t)index >= application.bank.sample_count)
+        return false;
+
+    /*
+     * Kiosk transitions are serviced only after the burst is complete and
+     * Freeze is active.  With no grain voices reading the sample buffer, the
+     * next entry can stream into that reusable buffer while the AI callback
+     * keeps circulating the frozen reverb.  Only the final pointer/config
+     * handoff needs a short interrupt guard.
+     */
+    if (!sample_bank_load_into(&application.bank, (uint32_t)index,
+                               &application.sample)) {
+        set_status("KIOSK SAMPLE LOAD FAILED");
+        return false;
+    }
+
+    disable_interrupts();
+    application.parameters.value[PARAM_REVERB_FREEZE] = 0;
+    application.ui.sample_index = index;
+    application.ui.browser_index = index;
+    application.ui.playhead_x = (int)plan->playhead_x;
+    application.parameters.value[PARAM_PITCH] = plan->pitch_semitones;
+    application.ui.live_pitch = 0;
+    application.ui.live_pan = 0;
+    granular_engine_set_sample(&application.engine,
+                               application.sample.samples,
+                               application.sample.sample_count,
+                               application.sample.sample_rate);
+    granular_engine_seed(
+        &application.engine,
+        startup_mix_seed(application.kiosk_seed ^ UINT32_C(0x47524149)));
+    int grains = application.parameters.value[PARAM_GRAINS];
+    granular_engine_trigger(&application.engine,
+                            application.ui.playhead_x, grains);
+    application.startup_grain_target =
+        application.engine.grains_launched + (uint32_t)grains;
+    application.startup_freeze_pending = true;
+    enable_interrupts();
+    set_status("KIOSK NEW TEXTURE");
+    return true;
+}
+
+static void service_kiosk(void)
+{
+    if (!application.kiosk_mode)
+        return;
+    uint64_t now = get_ticks();
+    if (now < application.kiosk_deadline_ticks)
+        return;
+    if (application.startup_freeze_pending
+            || application.parameters.value[PARAM_REVERB_FREEZE] == 0
+            || application.engine.burst_remaining > 0
+            || application.engine.gate_repeat_pending
+            || granular_engine_active_voices(&application.engine) > 0) {
+        return;
+    }
+
+    uint32_t entropy = (uint32_t)now ^ (uint32_t)(now >> 32);
+    application.kiosk_seed = startup_advance_seed(
+        application.kiosk_seed, entropy);
+    KioskPlan plan;
+    kiosk_plan(application.kiosk_seed, application.bank.sample_count,
+               application.ui.sample_index, 320, &plan);
+    load_kiosk_texture(&plan);
+    schedule_kiosk_deadline(now, plan.interval_seconds);
 }
 
 static int digital_directions(joypad_inputs_t input)
@@ -284,6 +376,7 @@ static void navigate_parameters(int directions)
 
 static void reset_instrument(void)
 {
+    application.startup_freeze_pending = false;
     parameters_reset(&application.parameters);
     application.ui.playhead_x = 160;
     application.ui.live_pan = 0;
@@ -328,6 +421,16 @@ static void handle_input(void)
     joypad_buttons_t released = joypad_get_buttons_released(JOYPAD_PORT_1);
     int directions = repeated_directions(input);
 
+    if (application.kiosk_mode
+            && kiosk_controller_activity(
+                input.btn.raw, input.stick_x, input.stick_y,
+                input.cstick_x, input.cstick_y,
+                input.analog_l, input.analog_r)) {
+        application.kiosk_mode = false;
+        application.startup_freeze_pending = false;
+        set_status("KIOSK MODE OFF");
+    }
+
     if (application.ui.view == UI_VIEW_BROWSER) {
         application.gate = false;
         handle_browser(pressed, directions);
@@ -347,8 +450,10 @@ static void handle_input(void)
         application.gate = false;
         return;
     }
-    if (pressed.l)
+    if (pressed.l) {
+        application.startup_freeze_pending = false;
         application.parameters.value[PARAM_REVERB_FREEZE] ^= 1;
+    }
     if (pressed.r)
         application.parameters.value[PARAM_CLOCK] ^= 1;
 
@@ -404,6 +509,11 @@ static bool initialize(void)
     int previous_sample;
     bool startup_save_available = persistent_startup_seed(
         startup_seed, &startup_seed, &previous_sample);
+    application.parameters.value[PARAM_PITCH] =
+        startup_pitch_semitones(startup_seed);
+    application.kiosk_seed = startup_mix_seed(
+        startup_seed ^ UINT32_C(0x4B494F53));
+    application.kiosk_mode = true;
 
     if (!sample_bank_open(&application.bank, "rom://sample_bank.bin"))
         return false;
@@ -444,8 +554,12 @@ static bool initialize(void)
                                application.sample.sample_rate);
     if (!effects_init(&application.effects, sample_rate))
         return false;
+    int startup_grains = application.parameters.value[PARAM_GRAINS];
     granular_engine_trigger(&application.engine,
-                            application.ui.playhead_x, 4);
+                            application.ui.playhead_x, startup_grains);
+    application.startup_grain_target =
+        application.engine.grains_launched + (uint32_t)startup_grains;
+    application.startup_freeze_pending = true;
     audio_set_buffer_callback(audio_fill);
     /*
      * Registering the pull callback does not enqueue the first AI DMA.
@@ -460,7 +574,9 @@ static bool initialize(void)
     application.ui_canvas = surface_alloc(FMT_RGBA32, 320, 240);
     if (application.ui_canvas.buffer == NULL)
         return false;
-    set_status("AMBIENT GRANULATOR N64");
+    schedule_kiosk_deadline(
+        get_ticks(), kiosk_interval_seconds(application.kiosk_seed));
+    set_status("KIOSK MODE");
     return true;
 }
 
@@ -476,6 +592,7 @@ int main(void)
 
     while (1) {
         handle_input();
+        service_kiosk();
         int marker;
         while (granular_engine_pop_marker(&application.engine, &marker))
             ui_add_marker(&application.ui, marker);
@@ -503,6 +620,7 @@ int main(void)
                 application.worst_render_load_percent,
             .audio_faults = application.audio_faults,
             .controller_connected = joypad_is_connected(JOYPAD_PORT_1),
+            .kiosk_mode = application.kiosk_mode,
             .status = application.status,
         };
         /*

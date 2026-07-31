@@ -1,6 +1,6 @@
 # Ambient Granulator for Nintendo 64
 
-**Current release: v0.11 — emulator-verified; physical-console acceptance
+**Current release: v0.12 — emulator-verified; physical-console acceptance
 pending.**
 
 Ambient Granulator for N64 is a native granular performance instrument in the
@@ -25,23 +25,38 @@ for N64-specific design decisions.
 1. Download the newest `.z64` ROM from [GitHub
    Releases](https://github.com/little-scale/ambient-granulator-for-N64/releases/latest).
 2. Open it in Ares or copy it to an N64 flashcart.
-3. Hold A for continuous complete grain bursts, tap B for one burst, and press
-   Start to switch between the Control and Waveform views.
+3. Let Kiosk Mode evolve unattended, or touch any controller input to take
+   over. Hold A for continuous complete grain bursts, tap B for one burst, and
+   press Start to switch between the Waveform and Control views.
 
 Each boot chooses a sample and grain playhead position from the embedded bank,
-then starts the opening burst there. The same startup seed also varies the
-grain engine's initial position offsets. One eight-byte block in the
-cartridge's 4-kilobit EEPROM advances the seed between boots and remembers the
-last sample, preventing an immediate repeat when the bank contains alternatives.
+selects a pitch transposition from -7, 0, +7, or +12 semitones, and starts the
+factory eight-grain burst there. After that burst has primed the reverb, Freeze
+engages automatically so the instrument opens on a randomized sustained
+texture. The same startup seed also varies the grain engine's initial position
+offsets. One eight-byte block in the cartridge's 4-kilobit EEPROM advances the
+seed between boots and remembers the last sample, preventing an immediate
+repeat when the bank contains alternatives.
 
-The v0.11 controls, visuals, randomized startup, EEPROM state, sample loading,
-stereo audio, and sustained display presentation are confirmed in Ares v148.
-Physical-console qualification remains pending.
+The Waveform view is the default. While no controller input has been observed,
+`KIOSK MODE` appears at the bottom of that view. Every independently randomized
+30–60 seconds, Kiosk Mode thaws the reverb, loads a different random sample
+where possible, chooses a new random playhead and a pitch from -12, -7, 0, +7,
+or +12 semitones, launches the current eight-grain preset, and refreezes after
+the burst has primed the effect. Any button, D-pad/C-button action, trigger, or
+analog movement outside the normal deadzone permanently ends Kiosk Mode for
+that boot; the same input is then handled normally.
+
+The v0.12 controls, visuals, randomized startup, Kiosk Mode, seamless
+Kiosk sample transitions, EEPROM state, sample loading, stereo audio, and
+sustained display presentation are confirmed in Ares v148. Physical-console
+qualification remains pending.
 
 ## Controls
 
 | N64 control | Action |
 | --- | --- |
+| Any input during Kiosk Mode | Permanently leave Kiosk Mode for this boot |
 | Hold A | Continuously produce complete grain bursts |
 | Tap B | Trigger one configured burst |
 | D-pad | Navigate the two-column parameter grid |
@@ -74,9 +89,9 @@ scripts/build.sh
 ```
 
 The playable output is `n64_ambient_granulator.z64`. The build creates an
-`NDSGRN01` bank from every WAV in `samples/`, sorted by filename. With no WAVs
-present, it generates a short synthetic `INIT DRONE`, so a clean checkout
-always boots into a playable instrument.
+`NDSGRN01` bank from every top-level WAV in `samples/`, sorted by filename.
+With no playable WAVs present, it generates a short synthetic `INIT DRONE`, so
+a clean checkout always boots into a playable instrument.
 
 The libdragon stable branch is used because its public API is backward
 compatible. On Apple Silicon, the current official container is run through
@@ -96,17 +111,43 @@ limited to 24 seconds and the complete bank to 60 MiB.
 The bank format is the shared `NDSGRN01` version 1 format. The N64 reader also
 accepts the family's 16.384 kHz and 48 kHz PCM16 banks and resamples them at
 grain playback time. Only the selected sample is decoded into native-endian
-RAM.
+RAM. A separate 24-second digital-silence source pads the embedded bank with
+1.46 MiB of non-playable reserve, giving the offline patcher room for custom
+audio without letting randomized startup select a silent placeholder.
 
-## Host verification
+## Offline sample patcher
+
+Open
+`browser-patcher/standalone/n64-granulator-patcher.html` directly in a current
+browser. It is a single offline file: there is no upload, account, server, API,
+or package installation. Load a compatible release `.z64`, then add audio and
+preview, trim, rename, gain-adjust, reorder, remove, or clear samples before
+downloading a patched ROM.
+
+The patcher reads and CRC-checks the embedded bank, converts imported audio to
+N64-native 32 kHz mono PCM16, and shows the exact fixed bank capacity. It also
+enforces 64 sample slots and a 24-second per-sample ceiling for the base 4 MiB
+console. Export preserves the ROM size, complete N64 header, DragonFS layout,
+and every byte outside the original bank slot.
+
+The dependency-free patcher suite builds the standalone file and checks bank
+conversion, WAV decoding, real-ROM discovery, false-signature rejection,
+in-place patching, and offline packaging:
 
 ```sh
-scripts/test-host.sh
+npm run patcher:test
+```
+
+## Verification
+
+```sh
+npm test
 ```
 
 The host suite checks parameter movement and clamping, timing and range
 semantics, pitch ratios, bank parsing and CRC rejection, grain output, stereo
-panning, reverb Freeze, and output-filter behaviour. It runs without the N64
+panning, reverb Freeze, and output-filter behaviour. The browser-patcher suite
+checks the editable bank and ROM export path. Both run without the N64
 cross-toolchain.
 
 ## Running
@@ -146,12 +187,13 @@ Implemented:
 - synchronized private-canvas display presentation and full-height live grain
   markers;
 - `NDSGRN01` bank generation, parsing, CRC validation, and endian conversion;
-- project-local Docker/libdragon toolchain and host regression suite.
+- project-local Docker/libdragon toolchain and host regression suite;
+- single-file offline browser patcher with sample editing, exact capacity and
+  memory guards, and in-place `.z64` export.
 
 Not part of this first N64 port:
 
 - microphone capture or network/OSC control;
-- browser ROM patching;
 - Controller Pak preset storage;
 - physical-console qualification.
 

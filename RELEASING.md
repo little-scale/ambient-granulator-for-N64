@@ -28,7 +28,7 @@ tag.
 3. Build, verify, and package that exact commit:
 
    ```sh
-   scripts/release.sh v0.1
+   scripts/release.sh v0.12
    ```
 
 4. Verify the emitted ROM checksum:
@@ -41,13 +41,14 @@ tag.
 5. Create an annotated tag only after verification succeeds:
 
    ```sh
-   git tag -a v0.1 -m "Ambient Granulator for Nintendo 64 v0.1"
-   git push origin v0.1
+   git tag -a v0.12 -m "Ambient Granulator for Nintendo 64 v0.12"
+   git push origin v0.12
    ```
 
 6. Create the GitHub Release from that tag and attach:
 
-   - `ambient-granulator-for-n64-v0.1.z64`
+   - `ambient-granulator-for-n64-v0.12.z64`
+   - `ambient-granulator-n64-patcher-v0.12.html`
    - `SHA256SUMS.txt`
    - `LICENSE`
    - `SAMPLE_LICENSE.md`

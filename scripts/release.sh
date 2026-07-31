@@ -2,7 +2,7 @@
 set -euo pipefail
 
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-version="${1:-v0.1}"
+version="${1:-v0.12}"
 release_dir="$project_dir/build/release"
 version_number="${version#v}"
 
@@ -25,10 +25,13 @@ fi
 
 scripts/build.sh
 scripts/test-host.sh
+npm --prefix browser-patcher test
 
 mkdir -p "$release_dir"
 cp n64_ambient_granulator.z64 \
   "$release_dir/ambient-granulator-for-n64-$version.z64"
+cp browser-patcher/standalone/n64-granulator-patcher.html \
+  "$release_dir/ambient-granulator-n64-patcher-$version.html"
 cp LICENSE "$release_dir/LICENSE"
 cp samples/LICENSE.md "$release_dir/SAMPLE_LICENSE.md"
 
@@ -36,6 +39,7 @@ cp samples/LICENSE.md "$release_dir/SAMPLE_LICENSE.md"
   cd "$release_dir"
   shasum -a 256 \
     "ambient-granulator-for-n64-$version.z64" \
+    "ambient-granulator-n64-patcher-$version.html" \
     > SHA256SUMS.txt
   shasum -a 256 -c SHA256SUMS.txt
 )

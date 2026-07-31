@@ -11,6 +11,11 @@ Z opens a sample browser because the N64 controller has no X/Y face buttons.
 Z+Start is the explicit reset chord. There is no exit gesture: cartridge
 software has no universal loader-return contract.
 
+Waveform is the default view. Kiosk Mode remains active only while the complete
+controller state has stayed neutral since boot. Digital buttons and triggers,
+C/D-pad actions, and analog or C-stick movement at or beyond the normal
+12-unit deadzone permanently hand control to the performer for that boot.
+
 ## Display
 
 The UI is assembled by the CPU in a private 320x240 RGBA8888 canvas. Once the
@@ -42,10 +47,24 @@ requirements imposed on real hardware.
 - Startup: one explicit silent queue write primes the first AI DMA after the
   callback is registered; completion interrupts sustain the pull loop.
 - Random start: libdragon IPL3 boot entropy and the CPU tick counter select the
-  initial bank entry and playhead, and seed the opening grain offsets. One
+  initial bank entry, playhead, and pitch from -7/0/+7/+12 semitones, and seed
+  the opening grain offsets. The eight-grain factory burst enters the reverb
+  before Freeze is armed, avoiding an empty frozen network. One
   eight-byte EEPROM block advances the seed across deterministic emulator
   launches and records the previous bank entry so it is not immediately
   repeated. If EEPROM is unavailable, startup falls back to boot entropy.
+- Kiosk evolution: while no human input has ever been observed, a tick-based
+  scheduler independently selects a 30–60 second interval for each cycle. It
+  advances a separate seed, avoids the current sample when alternatives
+  exist, chooses a new playhead and -12/-7/0/+7/+12 semitone pitch, thaws the
+  existing tail, injects the eight-grain preset, and rearms Freeze only after
+  all scheduled grains have entered the reverb. Sample file I/O remains in
+  the main loop, but does not pause the Audio Interface: while the engine is
+  idle, the next entry streams into the reusable sample buffer as the callback
+  continues circulating the frozen reverb. A short interrupt guard atomically
+  publishes the completed sample, pitch, grain burst, and thaw. The audio
+  callback still performs only synthesis, effects, and the final freeze-arm
+  decision.
 - Synthesis: eight software grain voices with linear source interpolation and
   Q16.16 positions.
 - Reverb: four delay lines, Hadamard feedback mixing, stereo orthogonal

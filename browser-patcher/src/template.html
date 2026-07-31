@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Offline ROM sample-bank editor for Ambient Granulator for Nintendo 64">
+  <title>Ambient Granulator for N64 — Sample Patcher</title>
+  <style>/*__PATCHER_CSS__*/</style>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="masthead">
+      <div>
+        <h1>AMBIENT GRANULATOR N64 PATCHER</h1>
+        <p>standalone · offline · audio and ROM data stay on this device</p>
+      </div>
+      <div class="format-stamp">PCM16 · MONO · 32000 HZ</div>
+    </header>
+
+    <section class="workflow" aria-label="ROM patching workflow">
+      <label class="drop-zone" id="rom-drop">
+        <input id="rom-input" type="file" accept=".z64,application/octet-stream">
+        <b>1 · LOAD GRANULATOR ROM</b>
+        <span id="rom-label">drop or choose a .z64 file</span>
+      </label>
+      <label class="drop-zone disabled" id="audio-drop">
+        <input id="audio-input" type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.m4a,.ogg" multiple disabled>
+        <b>2 · ADD AUDIO</b>
+        <span id="audio-label">load a compatible ROM first</span>
+      </label>
+      <button class="export-button" id="rom-export-button" type="button" disabled>
+        3 · EXPORT PATCHED ROM
+      </button>
+    </section>
+
+    <div class="status" id="status" role="status" aria-live="polite">
+      Load an Ambient Granulator for N64 .z64 ROM to begin.
+    </div>
+
+    <section class="budget-panel" aria-label="Bank capacity">
+      <div class="budget-heading">
+        <b>BANK CAPACITY</b>
+        <span id="budget-label">4.1 KB · 0/64 slots · load a ROM for its limit</span>
+      </div>
+      <div class="budget-bar" aria-hidden="true"><div id="budget-fill"></div></div>
+      <div class="sample-limit" id="sample-limit">PER SAMPLE · 24.000 S MAXIMUM</div>
+    </section>
+
+    <div class="workspace">
+      <aside class="sample-pool panel">
+        <div class="panel-heading">
+          <h2>SAMPLE POOL</h2>
+          <span id="sample-count">0</span>
+        </div>
+        <div class="pool-list" id="pool-list" aria-label="Samples">
+          <p class="empty">No samples loaded.</p>
+        </div>
+        <div class="pool-actions">
+          <button id="move-up" type="button" disabled>MOVE UP</button>
+          <button id="move-down" type="button" disabled>MOVE DOWN</button>
+          <button id="remove" type="button" disabled>REMOVE</button>
+          <button id="clear-all" type="button" disabled>CLEAR ALL</button>
+        </div>
+      </aside>
+
+      <section class="editor panel">
+        <div class="panel-heading">
+          <h2>SAMPLE EDITOR</h2>
+          <div class="transport">
+            <button id="play" type="button" disabled>PLAY</button>
+            <button id="stop" type="button" disabled>STOP</button>
+          </div>
+        </div>
+        <canvas id="waveform" class="waveform" width="1200" height="300"
+          aria-label="Waveform with draggable IN and OUT trim boundaries"></canvas>
+        <p class="hint">Drag the IN and OUT boundaries. Grey audio is excluded. Imported audio is downmixed, peak-normalised, and prepared exactly as it will be stored in the ROM.</p>
+
+        <div class="editor-grid">
+          <label>NAME<input id="sample-name" maxlength="31" disabled></label>
+          <label>GAIN<input id="sample-gain" type="number" min="-48" max="18" step="0.5" value="0" disabled><span class="unit">DB</span></label>
+          <label>TRIM IN<input id="trim-start" type="number" min="0" step="1" value="0" disabled><span class="unit">MS</span></label>
+          <label>TRIM OUT<input id="trim-end" type="number" min="0" step="1" value="0" disabled><span class="unit">MS</span></label>
+        </div>
+
+        <div class="sample-stats">
+          <div><span>SOURCE</span><b id="source-rate">—</b></div>
+          <div><span>PREPARED</span><b id="prepared-duration">—</b></div>
+          <div><span>ROM COST</span><b id="pcm-size">—</b></div>
+          <div><span>ORIGIN</span><b id="sample-origin">—</b></div>
+        </div>
+      </section>
+    </div>
+
+    <footer>
+      Compatible big-endian <code>.z64</code> ROMs contain one valid
+      <code>NDSGRN01</code> bank inside DragonFS. Export replaces only that
+      fixed bank slot; the N64 header and every byte outside it are preserved.
+    </footer>
+  </main>
+  <script type="module">/*__PATCHER_JS__*/</script>
+</body>
+</html>

@@ -46,6 +46,7 @@ typedef struct {
     int worst_render_load_percent;
     uint32_t audio_faults;
     bool controller_connected;
+    bool kiosk_mode;
     const char *status;
 } UiSnapshot;
 

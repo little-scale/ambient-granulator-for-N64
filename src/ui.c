@@ -142,8 +142,8 @@ static void draw_section(surface_t *surface, int column, int row,
 void ui_state_init(UiState *state)
 {
     memset(state, 0, sizeof(*state));
-    state->view = UI_VIEW_CONTROL;
-    state->return_view = UI_VIEW_CONTROL;
+    state->view = UI_VIEW_WAVEFORM;
+    state->return_view = UI_VIEW_WAVEFORM;
     state->selected_parameter = PARAM_RANGE;
     state->playhead_x = SCREEN_WIDTH / 2;
 }
@@ -287,8 +287,12 @@ static void render_waveform(surface_t *surface, const UiSnapshot *snapshot)
              snapshot->parameters->value[PARAM_REVERB_FREEZE]
                  ? "FREEZE" : "LIVE");
     draw_light_text(surface, 1, 27, line);
-    draw_light_text(surface, 1, 29,
-                    "START CTRL  C LR POS/UD RANGE  Z BANK");
+    if (snapshot->kiosk_mode)
+        draw_light_text(surface, 1, 29,
+                        "KIOSK MODE  TOUCH CONTROLLER TO EXIT");
+    else
+        draw_light_text(surface, 1, 29,
+                        "START CTRL  C LR POS/UD RANGE  Z BANK");
 }
 
 static void render_browser(surface_t *surface, const UiSnapshot *snapshot)

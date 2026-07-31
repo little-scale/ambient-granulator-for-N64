@@ -51,6 +51,73 @@ uint32_t startup_playhead_x(uint32_t seed, uint32_t screen_width)
         startup_mix_seed(seed ^ UINT32_C(0x504F534E)), screen_width);
 }
 
+int startup_pitch_semitones(uint32_t seed)
+{
+    static const int choices[] = { -7, 0, 7, 12 };
+    uint32_t index = bounded_choice(
+        startup_mix_seed(seed ^ UINT32_C(0x50495443)),
+        (uint32_t)(sizeof(choices) / sizeof(choices[0])));
+    return choices[index];
+}
+
+uint32_t kiosk_interval_seconds(uint32_t seed)
+{
+    return 30U + bounded_choice(
+        startup_mix_seed(seed ^ UINT32_C(0x54494D45)), 31);
+}
+
+int kiosk_pitch_semitones(uint32_t seed)
+{
+    static const int choices[] = { -12, -7, 0, 7, 12 };
+    uint32_t index = bounded_choice(
+        startup_mix_seed(seed ^ UINT32_C(0x4B505443)),
+        (uint32_t)(sizeof(choices) / sizeof(choices[0])));
+    return choices[index];
+}
+
+void kiosk_plan(uint32_t seed, uint32_t sample_count, int previous_index,
+                uint32_t screen_width, KioskPlan *plan)
+{
+    plan->sample_index = startup_sample_index_avoiding(
+        startup_mix_seed(seed ^ UINT32_C(0x4B53414D)),
+        sample_count, previous_index);
+    plan->playhead_x = startup_playhead_x(
+        startup_mix_seed(seed ^ UINT32_C(0x4B504F53)),
+        screen_width);
+    plan->interval_seconds = kiosk_interval_seconds(seed);
+    plan->pitch_semitones = kiosk_pitch_semitones(seed);
+}
+
+static bool outside_deadzone(int value)
+{
+    return value <= -12 || value >= 12;
+}
+
+bool kiosk_controller_activity(uint16_t buttons, int stick_x, int stick_y,
+                               int cstick_x, int cstick_y,
+                               int analog_l, int analog_r)
+{
+    return buttons != 0
+        || outside_deadzone(stick_x)
+        || outside_deadzone(stick_y)
+        || outside_deadzone(cstick_x)
+        || outside_deadzone(cstick_y)
+        || analog_l >= 12
+        || analog_r >= 12;
+}
+
+bool startup_texture_ready(uint32_t grains_launched,
+                           uint32_t grain_target,
+                           int burst_remaining,
+                           int active_voices,
+                           bool gate_repeat_pending)
+{
+    return grains_launched >= grain_target
+        && burst_remaining <= 0
+        && active_voices <= 0
+        && !gate_repeat_pending;
+}
+
 void startup_state_encode(uint8_t block[STARTUP_STATE_BLOCK_SIZE],
                           uint32_t seed, uint8_t sample_index)
 {

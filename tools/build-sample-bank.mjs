@@ -144,7 +144,7 @@ function safeName(name) {
   return clean.slice(0, 31);
 }
 
-function buildBank(samples) {
+function buildBank(samples, reserveBytes = 0) {
   let used = DATA_OFFSET;
   const placements = samples.map((sample) => {
     used = (used + 3) & ~3;
@@ -152,12 +152,13 @@ function buildBank(samples) {
     used += sample.pcm.length;
     return { ...sample, offset };
   });
-  const bank = Buffer.alloc(used);
+  const capacity = ((used + 3) & ~3) + ((reserveBytes + 3) & ~3);
+  const bank = Buffer.alloc(capacity);
   bank.write("NDSGRN01", 0, "ascii");
   bank.writeUInt32LE(1, 8);
   bank.writeUInt32LE(bank.length, 12);
   bank.writeUInt32LE(samples.length, 16);
-  bank.writeUInt32LE(bank.length, 20);
+  bank.writeUInt32LE(used, 20);
   bank.writeUInt32LE(TARGET_RATE, 24);
   bank.writeUInt32LE(ENTRY_SIZE, 28);
   bank.writeUInt32LE(MAX_SAMPLES, 32);
@@ -174,6 +175,8 @@ function buildBank(samples) {
 }
 
 const sampleDirectory = resolve(ROOT, "samples");
+const paddingSource = resolve(sampleDirectory, "padding",
+  "24-seconds-silence.wav");
 const names = (await readdir(sampleDirectory))
   .filter((name) => extname(name).toLowerCase() === ".wav")
   .sort((a, b) => a.localeCompare(b, "en"));
@@ -194,11 +197,21 @@ for (const name of names) {
 if (samples.length === 0)
   samples.push(syntheticDrone());
 
+const padding = decodeWav(await readFile(paddingSource));
+const paddingMono = resample(padding.mono, padding.rate);
+if (paddingMono.length > MAX_SAMPLE_FRAMES)
+  throw new Error("padding sample exceeds the 24-second base-N64 limit");
+if (paddingMono.some((value) => value !== 0))
+  throw new Error("padding sample must contain digital silence");
+const reserveBytes = paddingMono.length * 2;
+
 const outputPath = resolve(ROOT, process.argv[2] ?? "filesystem/sample_bank.bin");
-const bank = buildBank(samples);
+const bank = buildBank(samples, reserveBytes);
 if (bank.length > MAX_BANK_BYTES)
   throw new Error("sample bank exceeds the 60 MiB cartridge budget");
 await mkdir(resolve(outputPath, ".."), { recursive: true });
 await writeFile(outputPath, bank);
-console.log(`Wrote ${outputPath} (${samples.length} sample(s), `
-  + `${bank.length} bytes at ${TARGET_RATE} Hz).`);
+const usedBytes = bank.readUInt32LE(20);
+console.log(`Wrote ${outputPath} (${samples.length} playable sample(s), `
+  + `${usedBytes} used / ${bank.length} capacity bytes at ${TARGET_RATE} Hz; `
+  + `${reserveBytes} bytes reserved).`);
