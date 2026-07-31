@@ -8,6 +8,7 @@
     "test": "scripts/test-host.sh",
     "setup": "scripts/setup-toolchain.sh",
     "build": "scripts/build.sh",
-    "run": "scripts/run-emulator.sh"
+    "run": "scripts/run-emulator.sh",
+    "release": "scripts/release.sh"
   }
 }

@@ -4,7 +4,7 @@ This project records user-facing changes in this file. Releases begin at
 `v0.1` and increase by one hundredth for each subsequent release: `v0.11`,
 `v0.12`, `v0.13`, and so on.
 
-## Unreleased
+## 0.1 — 2026-07-31
 
 - Create the native Nintendo 64 Ambient Granulator with eight PCM16 grain
   voices, sample-accurate free/synchronised timing, stereo effects, Freeze,

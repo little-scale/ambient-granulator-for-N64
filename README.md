@@ -1,5 +1,8 @@
 # Ambient Granulator for Nintendo 64
 
+**Current release: v0.1 — emulator-verified; physical-console acceptance
+pending.**
+
 Ambient Granulator for N64 is a native granular performance instrument in the
 same family as Ambient Granulator for NDS, GBA, and GameCube. It keeps the
 family's monochrome tracker/waveform interface, sample-clock grain scheduler,
@@ -16,6 +19,17 @@ required.
 See [docs/AMBIENT_GRANULATOR_FAMILY.md](docs/AMBIENT_GRANULATOR_FAMILY.md) for
 the standalone family definition and [docs/N64_ARCHITECTURE.md](docs/N64_ARCHITECTURE.md)
 for N64-specific design decisions.
+
+## Quick start
+
+1. Download the newest `.z64` ROM from [GitHub
+   Releases](https://github.com/little-scale/ambient-granulator-for-N64/releases/latest).
+2. Open it in Ares or copy it to an N64 flashcart.
+3. Hold A for continuous complete grain bursts, tap B for one burst, and press
+   Start to switch between the Control and Waveform views.
+
+The v0.1 controls, visuals, sample loading, and stereo audio are confirmed in
+Ares v148. Physical-console qualification remains pending.
 
 ## Controls
 

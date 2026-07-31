@@ -25,17 +25,17 @@ tag.
 1. Land all intended work on `main`. Update `VERSION`, `CHANGELOG.md`,
    `RELEASE_NOTES.md`, and the README’s current-release wording.
 2. Commit and push those changes, then confirm the working tree is clean.
-3. Build and verify that exact commit:
+3. Build, verify, and package that exact commit:
 
    ```sh
-   scripts/build.sh
-   scripts/test-host.sh
+   scripts/release.sh v0.1
    ```
 
-4. Record the ROM checksum:
+4. Verify the emitted ROM checksum:
 
    ```sh
-   shasum -a 256 n64_ambient_granulator.z64
+   cd build/release
+   shasum -a 256 -c SHA256SUMS.txt
    ```
 
 5. Create an annotated tag only after verification succeeds:
