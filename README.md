@@ -104,6 +104,13 @@ For hardware, copy the `.z64` ROM to a 64drive, EverDrive64, or SummerCart64.
 Initial releases should be described as emulator-verified until the checklist in
 [docs/HARDWARE_TEST.md](docs/HARDWARE_TEST.md) has been completed on a console.
 
+## Releasing
+
+Source publication is separate from a binary release. Generated ROMs remain
+ignored by Git. See [RELEASING.md](RELEASING.md) for the family’s clean-commit,
+immutable annotated-tag, checksum, asset, sample-licence, and hardware-claim
+procedure.
+
 ## Current scope
 
 Implemented:
@@ -129,7 +136,8 @@ Not part of this first N64 port:
 
 ## Licence
 
-The software is MIT licensed; see [LICENSE](LICENSE). The five bundled piano
-samples are author-generated and were supplied copyright-free for
-redistribution. Any future user-supplied samples retain their own licences.
-The generated `INIT DRONE` is procedural and may be redistributed with the ROM.
+The software is MIT licensed; see [LICENSE](LICENSE). Sebastian Tomczak created
+the five bundled piano recordings and dedicated them to the public domain under
+CC0 1.0 Universal; see [samples/LICENSE.md](samples/LICENSE.md). Any future
+user-supplied samples retain their own licences. The generated `INIT DRONE` is
+procedural and may be redistributed with the ROM.
